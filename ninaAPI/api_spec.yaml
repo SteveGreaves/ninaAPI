@@ -1094,6 +1094,12 @@ paths:
               - BIAS
               - FLAT
               - SNAPSHOT
+        - in: query
+          name: skipAnalysis
+          description: Skip the star detection, the image statistics and the full resolution image file, for fast looping. Only takes effect together with omitImage, and not when save or onlySaveRaw is set. Use prepared-image to get the picture.
+          required: false
+          schema:
+            type: boolean
       responses:
         "200":
           description: Successful response

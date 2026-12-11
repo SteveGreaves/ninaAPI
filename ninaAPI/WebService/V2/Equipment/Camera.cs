@@ -838,7 +838,8 @@ namespace ninaAPI.WebService.V2
             [QueryField] bool onlyAwaitCaptureCompletion,
             [QueryField] bool onlySaveRaw,
             [QueryField] bool skipAutoStretch,
-            [QueryField] string imageType)
+            [QueryField] string imageType,
+            [QueryField] bool skipAnalysis)
         {
 
             HttpResponse response = new HttpResponse();
@@ -980,10 +981,29 @@ namespace ninaAPI.WebService.V2
                             }
                         }
 
-                        PrepareImageParameters parameters = new PrepareImageParameters(autoStretch: !skipAutoStretch);
+                        // Looped views only need the picture: both star detections and the full resolution PNG take far longer
+                        // than the download on a small computer. A saved image always gets its star data (HFR in the file name)
+                        bool fast = skipAnalysis && omitImage && !save && !onlySaveRaw;
+
+                        // /prepared-image stretches the image it serves by itself
+                        PrepareImageParameters parameters = fast
+                            ? new PrepareImageParameters(autoStretch: false, detectStars: false)
+                            : new PrepareImageParameters(autoStretch: !skipAutoStretch);
                         IRenderedImage renderedImage = await AdvancedAPI.Controls.Imaging.PrepareImage(exposure, parameters, CancellationToken.None);
 
-                        if (!onlySaveRaw)
+                        if (fast)
+                        {
+                            // the PNG of an earlier capture must not be served as this capture's image
+                            try
+                            {
+                                File.Delete(Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), $"temp.png"));
+                            }
+                            catch (Exception ex)
+                            {
+                                Logger.Error(ex);
+                            }
+                        }
+                        else if (!onlySaveRaw)
                         {
                             var encoder = BitmapHelper.GetEncoder(renderedImage.Image, -1);
                             using (FileStream fs = new FileStream(Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), $"temp.png"), FileMode.Create))
@@ -994,28 +1014,31 @@ namespace ninaAPI.WebService.V2
 
                         isBayered = renderedImage.RawImageData.Properties.IsBayered;
 
-                        var detectedImage = await renderedImage.DetectStars(false, StarSensitivityEnum.Normal, NoiseReductionEnum.None);
-                        var captureStats = ImageStatistics.Create(detectedImage.RawImageData);
-                        lastCaptureStatistics = new Dictionary<string, object>()
+                        if (!fast)
                         {
-                            { "Timestamp", DateTime.UtcNow },
-                            { "Stars", detectedImage.RawImageData.StarDetectionAnalysis.DetectedStars },
-                            { "HFR", detectedImage.RawImageData.StarDetectionAnalysis.HFR },
-                            { "HFRStDev", detectedImage.RawImageData.StarDetectionAnalysis.HFRStDev },
-                            { "Median", captureStats.Median },
-                            { "MedianAbsoluteDeviation", captureStats.MedianAbsoluteDeviation },
-                            { "Mean", captureStats.Mean },
-                            { "Max", captureStats.Max },
-                            { "MaxOccurrences", captureStats.MaxOccurrences },
-                            { "Min", captureStats.Min },
-                            { "MinOccurrences", captureStats.MinOccurrences },
-                            { "StDev", captureStats.StDev },
-                            { "Width", renderedImage.RawImageData.Properties.Width },
-                            { "Height", renderedImage.RawImageData.Properties.Height },
-                            { "BitDepth", renderedImage.RawImageData.Properties.BitDepth },
-                            { "Gain", renderedImage.RawImageData.Properties.Gain },
-                            { "Offset", renderedImage.RawImageData.Properties.Offset },
-                        };
+                            var detectedImage = await renderedImage.DetectStars(false, StarSensitivityEnum.Normal, NoiseReductionEnum.None);
+                            var captureStats = ImageStatistics.Create(detectedImage.RawImageData);
+                            lastCaptureStatistics = new Dictionary<string, object>()
+                            {
+                                { "Timestamp", DateTime.UtcNow },
+                                { "Stars", detectedImage.RawImageData.StarDetectionAnalysis.DetectedStars },
+                                { "HFR", detectedImage.RawImageData.StarDetectionAnalysis.HFR },
+                                { "HFRStDev", detectedImage.RawImageData.StarDetectionAnalysis.HFRStDev },
+                                { "Median", captureStats.Median },
+                                { "MedianAbsoluteDeviation", captureStats.MedianAbsoluteDeviation },
+                                { "Mean", captureStats.Mean },
+                                { "Max", captureStats.Max },
+                                { "MaxOccurrences", captureStats.MaxOccurrences },
+                                { "Min", captureStats.Min },
+                                { "MinOccurrences", captureStats.MinOccurrences },
+                                { "StDev", captureStats.StDev },
+                                { "Width", renderedImage.RawImageData.Properties.Width },
+                                { "Height", renderedImage.RawImageData.Properties.Height },
+                                { "BitDepth", renderedImage.RawImageData.Properties.BitDepth },
+                                { "Gain", renderedImage.RawImageData.Properties.Gain },
+                                { "Offset", renderedImage.RawImageData.Properties.Offset },
+                            };
+                        }
 
                         if (solve)
                         {
@@ -1082,7 +1105,7 @@ namespace ninaAPI.WebService.V2
                     if (waitForResult && started.IsCompletedSuccessfully)
                     {
                         // Return the captured image
-                        await CameraCapture(false, 0, true, resize, quality, size, 0, scale, stream, omitImage, false, false, targetName, false, onlySaveRaw, skipAutoStretch, imageType);
+                        await CameraCapture(false, 0, true, resize, quality, size, 0, scale, stream, omitImage, false, false, targetName, false, onlySaveRaw, skipAutoStretch, imageType, false);
                         return;
                     }
 
